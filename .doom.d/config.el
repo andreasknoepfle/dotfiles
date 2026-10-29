@@ -165,6 +165,66 @@
          :desc "Kill session buffer"       "k" #'kill-current-buffer
          :desc "Restart session"           "r" #'agent-shell-restart)))
 
+;; claude-agent-acp reports every MCP tool call as kind "other" titled with the raw
+;; `mcp__<server>__<tool>' name.  This runs in the same Emacs as anvil, so it reads
+;; anvil's own tool registry (:read-only, :intent, argument names) to give its calls a
+;; real kind and a title showing what they touch; new anvil tools need no changes here.
+;; Must be advised before the sidebar below builds its default config.
+(defvar my/anvil-tool-calls (make-hash-table :test #'equal)
+  "Anvil tool name by ACP tool call id, for updates that omit the title.")
+
+(defun my/anvil--tool (name)
+  "Return anvil's registry plist for tool NAME, or nil."
+  (and (boundp 'anvil-server--tools)
+       (cl-loop for tools being the hash-values of anvil-server--tools
+                thereis (gethash name tools))))
+
+(defun my/anvil--kind (tool)
+  "Return the ACP tool kind for registry plist TOOL."
+  (cond ((plist-get tool :read-only) "read")
+        ((seq-some (lambda (intent) (string-suffix-p "edit" (symbol-name intent)))
+                   (plist-get tool :intent))
+         "edit")
+        (t "other")))
+
+(defun my/anvil--title (name tool input)
+  "Return \"NAME <first plain string argument>\" for TOOL called with INPUT.
+Nil while INPUT is still empty."
+  (when input
+    (let ((target (seq-some (lambda (arg)
+                              (let ((value (map-elt input arg)))
+                                (and (stringp value) (string-match-p "\\`[^[{]" value)
+                                     (car (split-string value "\n")))))
+                            (plist-get tool :arglist))))
+      (truncate-string-to-width (string-trim (concat name " " target)) 120 nil nil "…"))))
+
+(cl-defun my/anvil-notification-adapter (&key acp-notification)
+  "Give anvil tool calls in ACP-NOTIFICATION a real kind and an informative title."
+  (let* ((params (map-elt acp-notification 'params))
+         (update (map-elt params 'update))
+         (id (map-elt update 'toolCallId))
+         (first-p (equal (map-elt update 'sessionUpdate) "tool_call"))
+         (title (map-elt update 'title))
+         (name (if (and (stringp title)
+                        (string-match "\\`mcp__anvil[a-z-]*__\\(.+\\)\\'" title))
+                   (puthash id (match-string 1 title) my/anvil-tool-calls)
+                 (gethash id my/anvil-tool-calls)))
+         (tool (and name (my/anvil--tool name))))
+    (if (not tool)
+        acp-notification
+      (let ((new-title (or (my/anvil--title name tool (map-elt update 'rawInput))
+                           (and first-p name))))
+        (map-insert acp-notification 'params
+                    (map-insert params 'update
+                                (append (and new-title `((title . ,new-title)))
+                                        (and first-p `((kind . ,(my/anvil--kind tool))))
+                                        update)))))))
+
+(define-advice agent-shell-anthropic-make-claude-code-config
+    (:filter-return (config) my/anvil-notification-adapter)
+  (setf (alist-get :notification-adapter config) #'my/anvil-notification-adapter)
+  config)
+
 (use-package! agent-shell-sidebar
   :after agent-shell
   :config
