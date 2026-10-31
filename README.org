@@ -4,7 +4,7 @@ Feel free to grab & steal anything you like 🎯.
 
 ** Contents
 *** Editor & terminal
-- ~.doom.d/~ [[https://github.com/doomemacs/doomemacs][Doom Emacs]] configuration (including [[https://github.com/xenodium/agent-shell][agent-shell]] for Claude)
+- ~.doom.d/~ [[https://github.com/doomemacs/doomemacs][Doom Emacs]] configuration (including [[https://github.com/manzaltu/claude-code-ide.el][claude-code-ide]] for Claude)
 - ~.wezterm.lua~ [[https://wezterm.org/][WezTerm]] terminal config
 - ~.vimrc~ Minimal vim config
 

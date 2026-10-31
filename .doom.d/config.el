@@ -89,12 +89,14 @@
 
 (setq deft-directory "~/notes")
 
-;; Go tools (dlv, gopls, ...) live in ~/go/bin. Emacs started from the GUI
-;; doesn't read .zshrc and Doom's env file only has them if `doom sync' ran in
-;; a shell that did, so add the directory ourselves.
-(let ((gobin (expand-file-name "go/bin" "~")))
-  (add-to-list 'exec-path gobin)
-  (setenv "PATH" (concat gobin path-separator (getenv "PATH"))))
+;; Go tools (dlv, gopls, ...) live in ~/go/bin and the claude CLI in
+;; ~/.local/bin. Emacs started from the GUI doesn't read .zshrc and Doom's env
+;; file only has them if `doom sync' ran in a shell that did, so add the
+;; directories ourselves.
+(dolist (dir (list (expand-file-name ".local/bin" "~")
+                   (expand-file-name "go/bin" "~")))
+  (add-to-list 'exec-path dir)
+  (setenv "PATH" (concat dir path-separator (getenv "PATH"))))
 
 ;; Disables auto formatting for ruby
 (setq +format-on-save-enabled-modes
@@ -142,189 +144,6 @@
   :config (global-mise-mode))
 
 (advice-add #'evil-multiedit-match-and-next :around #'make-evil-multiedit-case-sensitive)
-(use-package! agent-shell
-  :config
-  ;; Default `minimal' resumes without replaying messages; show first and last turns.
-  (setq agent-shell-session-restore-verbosity 'first-last)
-  (map! :leader
-        (:prefix ("l" . "agent shell")
-         :desc "Start Claude (new buffer)" "c" #'agent-shell-anthropic-start-claude-code
-         :desc "New shell"                 "n" #'agent-shell-new-shell
-         :desc "New worktree shell"        "w" #'agent-shell-new-worktree-shell
-         :desc "Toggle shell"              "t" #'agent-shell-toggle
-         :desc "Send dwim"                 "s" #'agent-shell-send-dwim
-         :desc "Send region to..."         "R" #'agent-shell-send-region-to
-         :desc "Send file"                 "a" #'agent-shell-send-file
-         :desc "Send file to..."           "A" #'agent-shell-send-file-to
-         :desc "Send screenshot"           "S" #'agent-shell-send-screenshot
-         :desc "Send clipboard image"      "i" #'agent-shell-send-clipboard-image
-         :desc "Compose prompt"            "p" #'agent-shell-prompt-compose
-         :desc "Set model"                 "o" #'agent-shell-set-session-model
-         :desc "Cycle mode"                "y" #'agent-shell-cycle-session-mode
-         :desc "Interrupt"                 "x" #'agent-shell-interrupt
-         :desc "Kill session buffer"       "k" #'kill-current-buffer
-         :desc "Restart session"           "r" #'agent-shell-restart)))
-
-;; claude-agent-acp reports every MCP tool call as kind "other" titled with the raw
-;; `mcp__<server>__<tool>' name.  This runs in the same Emacs as anvil, so it reads
-;; anvil's own tool registry (:read-only, :intent, argument names) to give its calls a
-;; real kind and a title showing what they touch; new anvil tools need no changes here.
-;; Must be advised before the sidebar below builds its default config.
-(defvar my/anvil-tool-calls (make-hash-table :test #'equal)
-  "Anvil tool name by ACP tool call id, for updates that omit the title.")
-
-(defun my/anvil--tool (name)
-  "Return anvil's registry plist for tool NAME, or nil."
-  (and (boundp 'anvil-server--tools)
-       (cl-loop for tools being the hash-values of anvil-server--tools
-                thereis (gethash name tools))))
-
-(defun my/anvil--kind (tool)
-  "Return the ACP tool kind for registry plist TOOL."
-  (cond ((plist-get tool :read-only) "read")
-        ((seq-some (lambda (intent) (string-suffix-p "edit" (symbol-name intent)))
-                   (plist-get tool :intent))
-         "edit")
-        (t "other")))
-
-(defun my/anvil--title (name tool input)
-  "Return \"NAME <first plain string argument>\" for TOOL called with INPUT.
-Nil while INPUT is still empty."
-  (when input
-    (let ((target (seq-some (lambda (arg)
-                              (let ((value (map-elt input arg)))
-                                (and (stringp value) (string-match-p "\\`[^[{]" value)
-                                     (car (split-string value "\n")))))
-                            (plist-get tool :arglist))))
-      (truncate-string-to-width (string-trim (concat name " " target)) 120 nil nil "…"))))
-
-(cl-defun my/anvil-notification-adapter (&key acp-notification)
-  "Give anvil tool calls in ACP-NOTIFICATION a real kind and an informative title."
-  (let* ((params (map-elt acp-notification 'params))
-         (update (map-elt params 'update))
-         (id (map-elt update 'toolCallId))
-         (first-p (equal (map-elt update 'sessionUpdate) "tool_call"))
-         (title (map-elt update 'title))
-         (name (if (and (stringp title)
-                        (string-match "\\`mcp__anvil[a-z-]*__\\(.+\\)\\'" title))
-                   (puthash id (match-string 1 title) my/anvil-tool-calls)
-                 (gethash id my/anvil-tool-calls)))
-         (tool (and name (my/anvil--tool name))))
-    (if (not tool)
-        acp-notification
-      (let ((new-title (or (my/anvil--title name tool (map-elt update 'rawInput))
-                           (and first-p name))))
-        (map-insert acp-notification 'params
-                    (map-insert params 'update
-                                (append (and new-title `((title . ,new-title)))
-                                        (and first-p `((kind . ,(my/anvil--kind tool))))
-                                        update)))))))
-
-(define-advice agent-shell-anthropic-make-claude-code-config
-    (:filter-return (config) my/anvil-notification-adapter)
-  (setf (alist-get :notification-adapter config) #'my/anvil-notification-adapter)
-  config)
-
-(use-package! agent-shell-sidebar
-  :after agent-shell
-  :config
-  (setq agent-shell-sidebar-default-config
-        (agent-shell-anthropic-make-claude-code-config))
-  (setq agent-shell-anthropic-claude-environment
-        (agent-shell-make-environment-variables
-         :inherit-env t
-         "MCP_TIMEOUT" "5000"))
-  (setq agent-shell-sidebar-minimum-width 70)
-  (defvar my/agent-shell-sidebar-wide-width "40%"
-    "Sidebar width when the frame has no other split.")
-  (defun my/agent-shell-sidebar-wide-when-alone (fn)
-    "Call FN with a wider sidebar width if no window besides the sidebar exists."
-    (let ((agent-shell-sidebar-width
-           (if (<= (length (seq-remove (lambda (w) (window-parameter w 'window-side))
-                                       (window-list nil 'no-mini)))
-                   1)
-               my/agent-shell-sidebar-wide-width
-             agent-shell-sidebar-width)))
-      (funcall fn)))
-  (advice-add #'agent-shell-sidebar--calculate-width
-              :around #'my/agent-shell-sidebar-wide-when-alone)
-  (map! :leader
-        :desc "Sidebar toggle"          "l l" #'agent-shell-sidebar-toggle
-        :desc "Sidebar focus"           "l f" #'agent-shell-sidebar-toggle-focus
-        (:prefix ("l L" . "sidebar actions")
-         :desc "Reset"           "r" #'agent-shell-sidebar-reset
-         :desc "Change provider" "p" #'agent-shell-sidebar-change-provider)))
-
-(use-package! agent-shell-manager
-  :after agent-shell
-  :config
-  (setq agent-shell-manager-side 'bottom)
-  (map! :leader
-        :desc "Manager" "l m" #'agent-shell-manager-toggle
-        :desc "Delete killed sessions" "l d" #'agent-shell-manager-delete-killed))
-
-;; Keep transcripts out of the project folders: <root>/<project>/<timestamp>.md
-(defvar my/agent-shell-transcript-root
-  (expand-file-name "agent-shell/transcripts/" "~/.local/share/")
-  "Shared directory holding agent-shell transcripts, one subdirectory per project.")
-
-(defun my/agent-shell-transcript-file-path ()
-  "Return a new transcript path under `my/agent-shell-transcript-root'."
-  (let* ((project (file-name-nondirectory (directory-file-name (agent-shell-cwd))))
-         (dir (expand-file-name project my/agent-shell-transcript-root)))
-    (make-directory dir t)
-    (expand-file-name (format-time-string "%F-%H-%M-%S.md") dir)))
-
-(setq agent-shell-transcript-file-path-function #'my/agent-shell-transcript-file-path)
-
-(defun my/agent-recall-extra-transcript-dirs ()
-  "One `agent-recall-extra-transcript-dirs' entry per project under the transcript root."
-  (mapcar (lambda (dir)
-            (list :dir dir :project (file-name-nondirectory (directory-file-name dir))))
-          (when (file-directory-p my/agent-shell-transcript-root)
-            (seq-filter #'file-directory-p
-                        (directory-files my/agent-shell-transcript-root t "\\`[^.]")))))
-
-(use-package! agent-recall
-  :after agent-shell
-  :hook (agent-shell-mode . agent-recall-track-sessions)
-  :config
-  (setq agent-recall-search-paths '("~/repos")
-        agent-recall-max-depth 4
-        agent-recall-search-function 'consult-ripgrep
-        agent-recall-browse-sort 'modified-desc)
-  ;; Transcripts live in `my/agent-shell-transcript-root', not in the project
-  ;; folders, so recall only finds them via the extra dirs. Refresh the list on
-  ;; every reindex to pick up new projects.
-  (defun my/agent-recall-refresh-extra-dirs (&rest _)
-    (setq agent-recall-extra-transcript-dirs (my/agent-recall-extra-transcript-dirs)))
-  (advice-add 'agent-recall-reindex :before #'my/agent-recall-refresh-extra-dirs)
-  (my/agent-recall-refresh-extra-dirs)
-  (map! :leader
-        :desc "Browse transcripts"         "l b" #'agent-recall-browse
-        :desc "Browse project transcripts" "l B" #'agent-recall-browse-project
-        :desc "Search transcripts"         "l g" #'agent-recall-consult-search
-        :desc "Resume past session"        "l h" #'agent-recall-resume))
-
-(setq agent-shell-show-cost-indicator t)
-
-(use-package! agent-shell-gc
-  :after agent-shell
-  :config
-  ;; Kill sessions idle for 8 hours.  Busy, visible, pinned shells and shells with
-  ;; unsubmitted prompt text are never collected; transcripts stay resumable.
-  (setq agent-shell-gc-idle-session-ttl (* 8 60 60)
-        agent-shell-gc-store-file (expand-file-name "agent-shell-gc/state.eld" doom-cache-dir))
-  (agent-shell-gc-mode 1)
-  (map! :leader
-        :desc "Pin / unpin session (gc)" "l K" #'agent-shell-gc-toggle-keep
-        :desc "GC session list"          "l G" #'agent-shell-gc-list))
-
-(use-package! agent-shell-macext
-  :after agent-shell
-  :hook (agent-shell-mode . agent-shell-macext-setup))
-
-(add-hook 'agent-shell-mode-hook #'doom-mark-buffer-as-real-h)
 
 ;; Forge: take the GitHub token from the gh CLI instead of ~/.authinfo.
 (defun my/ghub-token-from-gh-cli (host _username package &rest _)
@@ -366,17 +185,70 @@ Returning nil lets ghub fall back to its normal auth-source lookup."
   ;; code-review still calls `ghub-graphql', which ghub 5 moved to ghub-legacy.
   (require 'ghub-legacy))
 
+;; claude-code-ide: Claude Code CLI in a ghostel side window, plus an MCP bridge so
+;; Claude can query Emacs (xref, imenu, tree-sitter, diagnostics, open buffers).
+(defun my/claude-code-ide-toggle-or-start ()
+  "Toggle the project's Claude Code window, starting a session if there is none."
+  (interactive)
+  (require 'claude-code-ide)
+  (if (claude-code-ide-mcp--sessions-for-project (claude-code-ide--get-working-directory))
+      (claude-code-ide-toggle)
+    (claude-code-ide)))
 
-;; anvil: MCP server running inside Emacs.  It is registered with Claude Code at
-;; user scope (see bin/anvil-mcp and bin/install-mac), so agent-shell and terminal
-;; sessions both get it.  Started with Emacs; no stop function, since all sessions
-;; share this Emacs.  Use `anvil-disable' / `anvil-server-stop' by hand if needed.
-(add-hook 'doom-after-init-hook
-          (lambda ()
-            (anvil-enable)
-            ;; Its server-execute advice turns magit's COMMIT_EDITMSG
-            ;; emacsclient into "server-execute aborted by non-local exit",
-            ;; so commits fail.
-            (advice-remove 'server-execute
-                           #'anvil-eval--server-execute-cleanup-advice)
-            (anvil-server-start)))
+(use-package! claude-code-ide
+  :commands (claude-code-ide claude-code-ide-menu claude-code-ide-toggle
+             claude-code-ide-toggle-recent claude-code-ide-switch-to-buffer
+             claude-code-ide-send-prompt claude-code-ide-send-escape
+             claude-code-ide-continue claude-code-ide-resume
+             claude-code-ide-stop claude-code-ide-stop-all
+             claude-code-ide-rename-session claude-code-ide-list-sessions
+             claude-code-ide-insert-at-mentioned claude-code-ide-clear-selection)
+  :init
+  (map! "C-c C-'" #'claude-code-ide-menu
+        :leader
+        (:prefix ("l" . "claude")
+         :desc "Menu"                    "m" #'claude-code-ide-menu
+         :desc "Start"                   "c" #'claude-code-ide
+         :desc "Continue last"           "C" #'claude-code-ide-continue
+         :desc "Resume past session"     "r" #'claude-code-ide-resume
+         :desc "Toggle window"           "l" #'my/claude-code-ide-toggle-or-start
+         :desc "Toggle all windows"      "L" #'claude-code-ide-toggle-recent
+         :desc "Switch to Claude buffer" "b" #'claude-code-ide-switch-to-buffer
+         :desc "List sessions"           "h" #'claude-code-ide-list-sessions
+         :desc "Rename session"          "R" #'claude-code-ide-rename-session
+         :desc "Send prompt"             "s" #'claude-code-ide-send-prompt
+         :desc "Send selection"          "i" #'claude-code-ide-insert-at-mentioned
+         :desc "Clear editor context"    "X" #'claude-code-ide-clear-selection
+         :desc "Interrupt (ESC)"         "x" #'claude-code-ide-send-escape
+         :desc "Set model"               "o" (cmd! (claude-code-ide-send-prompt "/model"))
+         :desc "Usage"                   "u" (cmd! (claude-code-ide-send-prompt "/usage"))
+         :desc "Clear conversation"      "z" (cmd! (claude-code-ide-send-prompt "/clear"))
+         :desc "Compact conversation"    "Z" (cmd! (claude-code-ide-send-prompt "/compact"))
+         :desc "Stop"                    "k" #'claude-code-ide-stop
+         :desc "Stop all"                "K" #'claude-code-ide-stop-all))
+  :config
+  (setq claude-code-ide-terminal-backend 'ghostel
+        claude-code-ide-enable-mcp-server t
+        claude-code-ide-diagnostics-backend 'flycheck
+        claude-code-ide-window-side 'right
+        claude-code-ide-window-width 100)
+  (claude-code-ide-emacs-tools-setup))
+
+;; The MCP bridge's websocket server accepts each client connection without :noquery, and
+;; web-server.el's listener has none either, so quitting Emacs asks "Active processes
+;; exist; kill them?".  They are only network sockets that die with Emacs.
+(after! websocket
+  (advice-add #'websocket-server-accept :after
+              (lambda (_server client _message)
+                (set-process-query-on-exit-flag client nil))))
+(after! web-server
+  (advice-add #'ws-start :filter-return
+              (lambda (server)
+                (set-process-query-on-exit-flag (ws-process server) nil)
+                server)))
+
+;; evil-ghostel: the first ESC leaves insert state; in normal state nothing else uses ESC,
+;; so forward it to the terminal (Claude Code dialogs, interrupt).
+(after! evil-ghostel
+  (evil-define-key* 'normal evil-ghostel-mode-map
+    (kbd "<escape>") (cmd! (ghostel-send-key "escape"))))

@@ -41,34 +41,4 @@ ln -fs $DOTFILES_ROOT/.zshenv ~/.zshenv
 ln -fs $DOTFILES_ROOT/.zsh_plugins.txt ~/.zsh_plugins.txt
 ln -fs $DOTFILES_ROOT/.wezterm.lua ~/.wezterm.lua
 
-echo "Configuring Claude Code"
-mkdir -p ~/.claude/skills
-ln -fs $DOTFILES_ROOT/claude/CLAUDE.md ~/.claude/CLAUDE.md
-ln -fsn $DOTFILES_ROOT/claude/skills/rename-agent-shell-buffer ~/.claude/skills/rename-agent-shell-buffer
-
-# anvil (Emacs MCP server) for every Claude Code session; it registers its tools under
-# two server-ids, hence two entries (see bin/anvil-mcp).
-claude mcp remove anvil --scope user 2>/dev/null || true
-claude mcp add-json --scope user anvil \
-	"{\"type\":\"stdio\",\"command\":\"$DOTFILES_ROOT/bin/anvil-mcp\"}"
-claude mcp remove anvil-emacs-eval --scope user 2>/dev/null || true
-claude mcp add-json --scope user anvil-emacs-eval \
-	"{\"type\":\"stdio\",\"command\":\"$DOTFILES_ROOT/bin/anvil-mcp\",\"args\":[\"emacs-eval\"]}"
-
-# PreToolUse hook that auto-allows anvil write tools inside the open git project (see
-# bin/anvil-write-guard). Merged into settings.json so existing settings stay; re-running
-# replaces any earlier entry for the guard instead of duplicating it.
-CLAUDE_SETTINGS=~/.claude/settings.json
-[ -s $CLAUDE_SETTINGS ] || echo '{}' >$CLAUDE_SETTINGS
-
-jq --arg cmd "$DOTFILES_ROOT/bin/anvil-write-guard" \
-	--arg matcher 'mcp__anvil-emacs-eval__(file-(replace-string|replace-regexp|batch|batch-across|insert-at-line|delete-lines|append|create|ensure-import)|code-add-field-by-map|data-set-path|data-delete-path|json-object-add)' \
-	'.hooks.PreToolUse = ([(.hooks.PreToolUse // [])[] | select(any(.hooks[]?; .command | endswith("/anvil-write-guard")) | not)]
-		+ [{matcher: $matcher, hooks: [{type: "command", command: $cmd}]}])' \
-	$CLAUDE_SETTINGS >$CLAUDE_SETTINGS.tmp
-mv $CLAUDE_SETTINGS.tmp $CLAUDE_SETTINGS
-
-claude plugin marketplace add xenodium/emacs-skills
-claude plugin install emacs-skills@xenodium-emacs-skills
-
 echo "Done"
