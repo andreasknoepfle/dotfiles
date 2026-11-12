@@ -87,6 +87,18 @@
 ;; Define some directores
 (setq projectile-project-search-path '(("~/repos" . 2)))
 
+;; Doom's `projectile-dirconfig-file' override (modules/doom/compat/+projectile.el)
+;; takes no arguments, but newer projectile calls it with an optional ROOT, which
+;; fails with "Wrong number of arguments". Same advice (same name, so it replaces
+;; Doom's) with ROOT accepted.
+;; TODO: remove together with the projectile pin in packages.el once Doom catches up.
+(after! projectile
+  (define-advice projectile-dirconfig-file (:override (&optional root) support-dotproject-file)
+    "Support a more generic .project file as an alternative to .projectile."
+    (let ((proot (or root (projectile-project-root))))
+      (cond ((file-exists-p! (or projectile-dirconfig-file ".project") proot))
+            ((expand-file-name ".project" proot))))))
+
 (setq deft-directory "~/notes")
 
 ;; Go tools (dlv, gopls, ...) live in ~/go/bin and the claude CLI in
@@ -133,6 +145,23 @@
     (error "Couldn't find relative filename in current buffer")))
 
 (map! :leader :desc "Yank buffer relative filename" "f Y" #'+default/yank-buffer-relative-filename)
+
+;; Git worktrees (needs the newer projectile pinned in packages.el)
+;;
+;; SPC p w   switch worktree (projectile)
+;; SPC g w   Magit worktree menu: create, create+branch, visit, move, delete
+;; SPC g W   shortcut for create worktree + new branch (c), plus Emacs 31 `vc'
+;;           extras Magit lacks: apply/move changes between trees, same-file
+;;           switch, kill the other trees' buffers
+(map! :leader :desc "Switch worktree" "p w" #'projectile-switch-worktree)
+(map! :leader
+      :desc "Worktree" "g w" #'magit-worktree
+      (:prefix ("g W" . "worktree (vc)")
+       :desc "Create worktree + branch"   "c" #'magit-worktree-branch
+       :desc "Apply file changes to tree" "a" #'vc-apply-to-other-working-tree
+       :desc "Apply all changes to tree"  "A" #'vc-apply-root-to-other-working-tree
+       :desc "Same file in other tree"    "w" #'vc-switch-working-tree
+       :desc "Kill other trees' buffers"  "k" #'vc-kill-other-working-tree-buffers))
 
 ;; Evil multiedit case sensitivity
 ;; https://github.com/hlissner/evil-multiedit/issues/48
@@ -197,12 +226,12 @@ Returning nil lets ghub fall back to its normal auth-source lookup."
 
 (use-package! claude-code-ide
   :commands (claude-code-ide claude-code-ide-menu claude-code-ide-toggle
-             claude-code-ide-toggle-recent claude-code-ide-switch-to-buffer
-             claude-code-ide-send-prompt claude-code-ide-send-escape
-             claude-code-ide-continue claude-code-ide-resume
-             claude-code-ide-stop claude-code-ide-stop-all
-             claude-code-ide-rename-session claude-code-ide-list-sessions
-             claude-code-ide-insert-at-mentioned claude-code-ide-clear-selection)
+                             claude-code-ide-toggle-recent claude-code-ide-switch-to-buffer
+                             claude-code-ide-send-prompt claude-code-ide-send-escape
+                             claude-code-ide-continue claude-code-ide-resume
+                             claude-code-ide-stop claude-code-ide-stop-all
+                             claude-code-ide-rename-session claude-code-ide-list-sessions
+                             claude-code-ide-insert-at-mentioned claude-code-ide-clear-selection)
   :init
   (map! "C-c C-'" #'claude-code-ide-menu
         :leader
@@ -279,7 +308,7 @@ Returning nil lets ghub fall back to its normal auth-source lookup."
                 (set-process-query-on-exit-flag (ws-process server) nil)
                 server)))
 
-;; evil-ghostel: the first ESC leaves insert state; in normal state nothing else uses ESC,
+;; evil-ghostel: the first ESC leaves insert state; in normal state nothing else uses ESC
 ;; so forward it to the terminal (Claude Code dialogs, interrupt).
 (after! evil-ghostel
   (evil-define-key* 'normal evil-ghostel-mode-map
