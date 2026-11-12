@@ -314,44 +314,5 @@ Returning nil lets ghub fall back to its normal auth-source lookup."
   (evil-define-key* 'normal evil-ghostel-mode-map
     (kbd "<escape>") (cmd! (ghostel-send-key "escape"))))
 
-;; Claude status in the ghostel mode line.  Claude Code sends OSC 9;4 progress (indeterminate
-;; while working, removed when done) and, 6s after a permission dialog opens (hardcoded in
-;; Claude Code), an OSC notification "Claude needs your permission ...".
-(defvar-local my-claude-status nil
-  "State of the Claude Code agent in this buffer: nil, processing, permission or done.")
-
-(defun my-claude-set-status (status)
-  "Set `my-claude-status' to STATUS and show it in the mode line.
-Only acts in claude-code-ide buffers; other ghostel buffers show no progress."
-  (when (bound-and-true-p claude-code-ide--session)
-    (setq my-claude-status status
-          ghostel--mode-line-progress
-          (pcase status
-            ('processing (propertize " 🤖 Claude: Thinking " 'face '(:foreground "orange" :weight bold)))
-            ('permission (propertize " 🚨 Claude: Needs Review " 'face '(:foreground "red" :weight bold)))
-            ('done       (propertize " 🟢 Claude: Done " 'face '(:foreground "green")))))
-    (ghostel--mode-line-refresh)))
-
-(defun my-claude-progress (state _progress)
-  "Map an OSC 9;4 STATE to `my-claude-status'; a pending permission outranks `indeterminate'."
-  (pcase state
-    ('indeterminate (unless (eq my-claude-status 'permission)
-                      (my-claude-set-status 'processing)))
-    ('remove (my-claude-set-status 'done))))
-
-(defun my-claude-notify (title body)
-  "Flag a permission request from Claude Code, then notify as usual."
-  (when (string-match-p "needs your permission" body)
-    (my-claude-set-status 'permission))
-  (ghostel-default-notify title body))
-
-(after! ghostel
-  ;; Doom hides the mode line in ghostel buffers, which would hide the status.
-  (remove-hook 'ghostel-mode-hook #'mode-line-invisible-mode)
-  (setq ghostel-progress-function #'my-claude-progress
-        ghostel-notification-function #'my-claude-notify)
-  ;; Typing into the terminal answers the prompt, so Claude resumes.
-  (advice-add #'ghostel--on-user-input :after
-              (defun my-claude-clear-permission-a ()
-                (when (eq my-claude-status 'permission)
-                  (my-claude-set-status 'processing)))))
+;; Claude status (mode line + sessions sidebar on SPC o l).
+(load! "claude-sessions")
