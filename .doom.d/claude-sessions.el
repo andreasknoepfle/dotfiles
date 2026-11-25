@@ -7,7 +7,7 @@
 ;; SPC o l   toggle the sidebar
 ;;
 ;; In the sidebar:
-;;   RET   show the session in the Claude side window
+;;   RET / click   show the session in the Claude side window
 ;;   o     show the session in the main window
 ;;         (both switch to the row's workspace first; without a session they only switch)
 ;;   c     start a new session in the project (or worktree) at point
@@ -180,6 +180,13 @@ across redraws."
          (count (cl-loop for group in groups
                          sum (cl-count-if #'car (cdr group)))))
     (erase-buffer)
+    ;; The title lives in the buffer rather than the header line, which cannot have
+    ;; vertical padding.  A newline in a smaller face makes a thin spacer line.
+    (insert (propertize "\n" 'face '(:height 0.5))
+            (propertize (format " Claude · %d session%s" count (if (= count 1) "" "s"))
+                        'face 'shadow)
+            "\n"
+            (propertize "\n" 'face '(:height 0.5)))
     (if (null groups)
         (insert (propertize "\n  No workspaces or Claude sessions\n\n  c  start a session\n"
                             'face 'shadow))
@@ -191,9 +198,7 @@ across redraws."
                   "\n")
           (put-text-property start (point) 'my-claude-project (car group)))
         (mapc #'my/claude-sidebar--insert-row (cdr group))
-        (insert "\n")))
-    (setq header-line-format
-          (format " Claude · %d session%s" count (if (= count 1) "" "s")))))
+        (insert "\n")))))
 
 (defun my/claude-sidebar--key-pos (key)
   "Return the position of the line whose `my-claude-key' is KEY, or nil."
@@ -301,6 +306,13 @@ switch to it and focus its main window."
             (select-window window)))
       (select-window (my/claude-sidebar--main-window)))))
 
+(defun my/claude-sidebar-mouse-open (event)
+  "Select the row clicked in EVENT, like RET.  Clicks off a row do nothing."
+  (interactive "e")
+  (mouse-set-point event)
+  (when (get-text-property (point) 'my-claude-dir)
+    (my/claude-sidebar-open)))
+
 (defun my/claude-sidebar-open-in-main-window ()
   "Show the session at point in the most recently used non-side window.
 Switches to the row's workspace first.  On a workspace without a session, this
@@ -382,6 +394,8 @@ project of the most recently used window."
       "n"   #'my/claude-sidebar-next
       "p"   #'my/claude-sidebar-previous
       "q"   #'my/claude-sidebar-toggle
+      "<mouse-1>" #'my/claude-sidebar-mouse-open
+      :nm "<mouse-1>" #'my/claude-sidebar-mouse-open
       :nm "RET" #'my/claude-sidebar-open
       :nm "o"   #'my/claude-sidebar-open-in-main-window
       :nm "c"   #'my/claude-sidebar-new-session

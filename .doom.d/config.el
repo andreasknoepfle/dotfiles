@@ -242,6 +242,7 @@ Returning nil lets ghub fall back to its normal auth-source lookup."
          :desc "Resume past session"     "r" #'claude-code-ide-resume
          :desc "Toggle window"           "l" #'my/claude-code-ide-toggle-or-start
          :desc "Toggle all windows"      "L" #'claude-code-ide-toggle-recent
+         :desc "Toggle small/large"      "w" #'my/claude-toggle-window-size
          :desc "Switch to Claude buffer" "b" #'claude-code-ide-switch-to-buffer
          :desc "List sessions"           "h" #'my/claude-code-ide-list-sessions
          :desc "Rename session"          "R" #'claude-code-ide-rename-session
@@ -260,8 +261,65 @@ Returning nil lets ghub fall back to its normal auth-source lookup."
         claude-code-ide-enable-mcp-server t
         claude-code-ide-diagnostics-backend 'flycheck
         claude-code-ide-window-side 'right
-        claude-code-ide-window-width 100)
+        claude-code-ide-window-width 100)  ; fallback; see `my/claude-window-fraction'
   (claude-code-ide-emacs-tools-setup))
+
+;; Two sizes for the Claude side window, toggled with `SPC l w': a small one next to the
+;; code and a large one (a share of the frame) when Claude is the main interface.  The
+;; package only takes a fixed column count, read while it displays the window, so bind it
+;; then; the mode also applies to windows opened later.
+(defvar my/claude-window-large nil
+  "Non-nil when the Claude side window is in large mode.")
+
+(defvar my/claude-window-small-width 100
+  "Largest body width in columns of the Claude side window in small mode.")
+
+(defvar my/claude-window-small-fraction 0.4
+  "Fraction of the frame width capping the Claude side window in small mode.
+Keeps small mode from eating the frame on small screens.")
+
+(defvar my/claude-window-small-min-width 60
+  "Smallest body width in columns of the Claude side window in small mode.")
+
+(defvar my/claude-window-large-fraction 0.5
+  "Fraction of the frame width the Claude side window takes up in large mode.")
+
+(defvar my/claude-window-large-min-width 140
+  "Smallest body width in columns of the Claude side window in large mode.
+Keeps large mode wider than small mode on small screens, where the fraction alone
+would come out at or below `my/claude-window-small-width'.")
+
+(defvar my/claude-window-min-rest 40
+  "Columns left for the other windows in large mode, however small the frame.")
+
+(defun my/claude-window-width ()
+  "Body width in columns for the Claude side window in the current mode."
+  (let ((small (max my/claude-window-small-min-width
+                    (min my/claude-window-small-width
+                         (round (* my/claude-window-small-fraction (frame-width)))))))
+    (if my/claude-window-large
+        (min (max my/claude-window-large-min-width
+                  (round (* my/claude-window-large-fraction (frame-width))))
+             (max small (- (frame-width) my/claude-window-min-rest)))
+      small)))
+
+(after! claude-code-ide
+  (advice-add #'claude-code-ide--display-buffer-in-side-window :around
+              (lambda (fn &rest args)
+                (let ((claude-code-ide-window-width (my/claude-window-width)))
+                  (apply fn args)))))
+
+(defun my/claude-toggle-window-size ()
+  "Toggle the Claude side window between small and large, resizing visible ones."
+  (interactive)
+  (setq my/claude-window-large (not my/claude-window-large))
+  (let ((width (my/claude-window-width)))
+    (dolist (window (window-list))
+      (when (and (featurep 'claude-code-ide)
+                 (claude-code-ide--session-buffer-p (window-buffer window)))
+        (window-resize window (- width (window-body-width window)) t)
+        (claude-code-ide--sync-terminal-dimensions (window-buffer window) window))))
+  (message "Claude window: %s" (if my/claude-window-large "large" "small")))
 
 ;; claude-code-ide strongly dedicates its side window, so anything that swaps the
 ;; buffer in it (deleting a workspace, closing/switching buffers from the Claude window)
