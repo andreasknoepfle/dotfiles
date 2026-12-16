@@ -49,9 +49,6 @@ go 'github.com/melkeydev/go-blueprint'
 go 'github.com/x-motemen/gore/cmd/gore'
 go 'golang.org/x/tools/gopls'
 
-# node
-npm '@agentclientprotocol/claude-agent-acp'
-
 # web
 brew 'hugo'
 
@@ -67,7 +64,6 @@ cask 'mongodb-compass'
 
 # api tools
 cask 'bruno'
-cask 'postman'
 
 # apps
 cask 'github'
@@ -75,6 +71,7 @@ cask 'notion'
 cask 'notunes'
 cask 'rectangle'
 cask 'wezterm'
+cask '1password-cli'
 
 # fonts
 cask 'font-fira-code'
