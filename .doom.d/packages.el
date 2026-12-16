@@ -49,10 +49,3 @@
 (package! mise)
 (package! claude-code-ide
   :recipe (:host github :repo "manzaltu/claude-code-ide.el"))
-
-;; Doom pins projectile to 9d6b20b (2026-07-11), which predates
-;; `projectile-switch-worktree' (upstream PR #2147). Pin a newer upstream
-;; commit (4d2be86, 2026-09-29) to get it.
-;; TODO: remove this override once Doom's own pin in
-;; modules/doom/compat/packages.el is bumped past the worktree commits.
-(package! projectile :pin "4d2be8680fe445c4ca88177f0ed838051cadfe58")

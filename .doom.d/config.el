@@ -94,18 +94,6 @@
 ;; Define some directores
 (setq projectile-project-search-path '(("~/repos" . 2)))
 
-;; Doom's `projectile-dirconfig-file' override (modules/doom/compat/+projectile.el)
-;; takes no arguments, but newer projectile calls it with an optional ROOT, which
-;; fails with "Wrong number of arguments". Same advice (same name, so it replaces
-;; Doom's) with ROOT accepted.
-;; TODO: remove together with the projectile pin in packages.el once Doom catches up.
-(after! projectile
-  (define-advice projectile-dirconfig-file (:override (&optional root) support-dotproject-file)
-    "Support a more generic .project file as an alternative to .projectile."
-    (let ((proot (or root (projectile-project-root))))
-      (cond ((file-exists-p! (or projectile-dirconfig-file ".project") proot))
-            ((expand-file-name ".project" proot))))))
-
 (setq deft-directory "~/notes")
 
 ;; Go tools (dlv, gopls, ...) live in ~/go/bin and the claude CLI in
@@ -153,7 +141,7 @@
 
 (map! :leader :desc "Yank buffer relative filename" "f Y" #'+default/yank-buffer-relative-filename)
 
-;; Git worktrees (needs the newer projectile pinned in packages.el)
+;; Git worktrees (`projectile-switch-worktree' needs projectile >= 4d2be86)
 ;;
 ;; SPC p w   switch worktree (projectile)
 ;; SPC g w   Magit worktree menu: create, create+branch, visit, move, delete
